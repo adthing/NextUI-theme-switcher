@@ -1,0 +1,14 @@
+{
+  "name": "Theme Switcher",
+  "version": "v0.1.0",
+  "type": "TOOL",
+  "description": "Save and restore named NextUI theme presets (font, colors, backgrounds) on-device.",
+  "author": "Adrien",
+  "repo_url": "",
+  "release_filename": "ThemeSwitcher.pak.zip",
+  "platforms": ["tg5040", "my355", "tg5050"],
+  "changelog": {
+    "v0.1.0": "Initial release. Save/restore named theme slots: font, fontStyle, color1-7, global bg.png, and per-ROM-folder bg.png/bglist.png."
+  },
+  "screenshots": []
+}

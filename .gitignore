@@ -1,0 +1,20 @@
+# Build artifacts
+build/
+*.o
+*.elf
+
+# Pak binaries (built, not committed)
+ports/tg5040/pak/
+ports/my355/pak/
+ports/tg5050/pak/
+
+# Distribution
+dist/
+
+# macOS
+.DS_Store
+
+# IDE
+.vscode/
+*.swp
+*.swo
