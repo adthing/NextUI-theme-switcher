@@ -2,8 +2,7 @@
 
 PLATFORMS = tg5040 my355 tg5050
 
-.PHONY: all native run-native $(PLATFORMS) package clean test help \
-        $(addprefix package-,$(PLATFORMS)) $(addprefix clean-,$(PLATFORMS))
+.PHONY: all native run-native $(PLATFORMS) package clean test help
 
 all: $(PLATFORMS)
 
