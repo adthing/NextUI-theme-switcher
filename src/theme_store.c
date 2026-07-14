@@ -8,6 +8,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <limits.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,6 +20,18 @@
 #ifndef PATH_MAX
 #define PATH_MAX 4096
 #endif
+
+/* snprintf wrapper that treats truncation as a hard error instead of
+ * silently operating on a shortened path. Also sidesteps -Wformat-truncation
+ * false positives on path concatenation, since gcc's checker only analyzes
+ * direct snprintf() call sites, not calls made through a va_list. */
+static int path_fmt(char *dst, size_t dst_size, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(dst, dst_size, fmt, ap);
+    va_end(ap);
+    return (n < 0 || (size_t)n >= dst_size) ? -1 : 0;
+}
 
 int theme_store_root_path(const char *shared_userdata_path, char *buf, size_t buf_size) {
     int written = snprintf(buf, buf_size, "%s/theme-switcher/themes", shared_userdata_path);
@@ -61,7 +74,7 @@ static void read_meta(const char *slot_dir, char *display_name_out, size_t displ
     display_name_out[0] = '\0';
 
     char meta_path[PATH_MAX];
-    snprintf(meta_path, sizeof(meta_path), "%s/meta.txt", slot_dir);
+    if (path_fmt(meta_path, sizeof(meta_path), "%s/meta.txt", slot_dir) != 0) return;
 
     FILE *f = fopen(meta_path, "r");
     if (!f) return;
@@ -109,12 +122,12 @@ int theme_store_list(const char *shared_userdata_path, theme_slot_info *out, int
         if (entry->d_name[0] == '.') continue;
 
         char child[PATH_MAX];
-        snprintf(child, sizeof(child), "%s/%s", root, entry->d_name);
+        if (path_fmt(child, sizeof(child), "%s/%s", root, entry->d_name) != 0) continue;
 
         struct stat st;
         if (stat(child, &st) != 0 || !S_ISDIR(st.st_mode)) continue;
 
-        snprintf(names[n], THEME_STORE_NAME_MAX, "%s", entry->d_name);
+        if (path_fmt(names[n], THEME_STORE_NAME_MAX, "%s", entry->d_name) != 0) continue;
         n++;
     }
     closedir(d);
@@ -122,17 +135,19 @@ int theme_store_list(const char *shared_userdata_path, theme_slot_info *out, int
     qsort(names, (size_t)n, THEME_STORE_NAME_MAX, name_cmp_ci);
 
     int count = 0;
-    for (int i = 0; i < n && count < max_out; i++, count++) {
+    for (int i = 0; i < n && count < max_out; i++) {
+        char slot_dir[PATH_MAX];
+        if (path_fmt(slot_dir, sizeof(slot_dir), "%s/%s", root, names[i]) != 0) continue;
+
         snprintf(out[count].slot_dir_name, THEME_STORE_NAME_MAX, "%s", names[i]);
 
-        char slot_dir[PATH_MAX];
-        snprintf(slot_dir, sizeof(slot_dir), "%s/%s", root, names[i]);
         read_meta(slot_dir, out[count].display_name, THEME_STORE_DISPLAY_NAME_MAX,
                   &out[count].saved_at);
 
         if (out[count].display_name[0] == '\0') {
             snprintf(out[count].display_name, THEME_STORE_DISPLAY_NAME_MAX, "%s", names[i]);
         }
+        count++;
     }
     return count;
 }
@@ -163,7 +178,10 @@ static int remove_recursive(const char *path) {
         if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) continue;
 
         char child[PATH_MAX];
-        snprintf(child, sizeof(child), "%s/%s", path, entry->d_name);
+        if (path_fmt(child, sizeof(child), "%s/%s", path, entry->d_name) != 0) {
+            rc = -1;
+            continue;
+        }
         if (remove_recursive(child) != 0) rc = -1;
     }
     closedir(d);
@@ -177,7 +195,7 @@ int theme_store_delete_slot(const char *shared_userdata_path, const char *slot_d
     if (theme_store_root_path(shared_userdata_path, root, sizeof(root)) != 0) return -1;
 
     char slot_dir[PATH_MAX];
-    snprintf(slot_dir, sizeof(slot_dir), "%s/%s", root, slot_dir_name);
+    if (path_fmt(slot_dir, sizeof(slot_dir), "%s/%s", root, slot_dir_name) != 0) return -1;
 
     return remove_recursive(slot_dir);
 }
@@ -206,7 +224,7 @@ int theme_store_save(const char *sdcard_root, const char *shared_userdata_path,
     if (theme_store_root_path(shared_userdata_path, root, sizeof(root)) != 0) return -1;
 
     char slot_dir[PATH_MAX];
-    snprintf(slot_dir, sizeof(slot_dir), "%s/%s", root, target_dir_name);
+    if (path_fmt(slot_dir, sizeof(slot_dir), "%s/%s", root, target_dir_name) != 0) return -1;
     if (theme_assets_mkdir_p(slot_dir) != 0) return -1;
 
     char live_settings_path[PATH_MAX];
@@ -216,7 +234,8 @@ int theme_store_save(const char *sdcard_root, const char *shared_userdata_path,
     if (theme_settings_read(live_settings_path, &ks) != 0) return -1;
 
     char slot_settings_path[PATH_MAX];
-    snprintf(slot_settings_path, sizeof(slot_settings_path), "%s/settings.txt", slot_dir);
+    if (path_fmt(slot_settings_path, sizeof(slot_settings_path), "%s/settings.txt", slot_dir) != 0)
+        return -1;
     if (theme_settings_save_slot_keys(slot_settings_path, &ks) != 0) return -1;
 
     /* Best-effort: individual file failures are logged by theme_assets.c
@@ -225,7 +244,7 @@ int theme_store_save(const char *sdcard_root, const char *shared_userdata_path,
     theme_assets_save_folder_bgs(sdcard_root, slot_dir);
 
     char meta_path[PATH_MAX];
-    snprintf(meta_path, sizeof(meta_path), "%s/meta.txt", slot_dir);
+    if (path_fmt(meta_path, sizeof(meta_path), "%s/meta.txt", slot_dir) != 0) return -1;
     FILE *f = fopen(meta_path, "w");
     if (!f) return -1;
     fprintf(f, "display_name=%s\n", display_name);
@@ -241,13 +260,14 @@ int theme_store_restore(const char *sdcard_root, const char *shared_userdata_pat
     if (theme_store_root_path(shared_userdata_path, root, sizeof(root)) != 0) return -1;
 
     char slot_dir[PATH_MAX];
-    snprintf(slot_dir, sizeof(slot_dir), "%s/%s", root, slot_dir_name);
+    if (path_fmt(slot_dir, sizeof(slot_dir), "%s/%s", root, slot_dir_name) != 0) return -1;
 
     struct stat st;
     if (stat(slot_dir, &st) != 0 || !S_ISDIR(st.st_mode)) return -1;
 
     char slot_settings_path[PATH_MAX];
-    snprintf(slot_settings_path, sizeof(slot_settings_path), "%s/settings.txt", slot_dir);
+    if (path_fmt(slot_settings_path, sizeof(slot_settings_path), "%s/settings.txt", slot_dir) != 0)
+        return -1;
 
     theme_keyset ks;
     if (theme_settings_load_slot_keys(slot_settings_path, &ks) != 0) return -1;
